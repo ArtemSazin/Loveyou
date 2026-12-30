@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>кое-что важное 🤍</title>
+<meta name="claude:search" content="Анимация: сердце из слов «я тебя люблю» на разных языках. Фразы появляются белыми и краснеют на чёрном фоне.">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// ===== настройки =====
+const CAPTION = "";      // подпись под сердцем, например "Аня, это тебе 🤍"
+const COLOR = [255, 59, 59];  // цвет сердца (R, G, B)
+const STEP = 35;         // пауза между фразами, мс (меньше — быстрее)
+const HOLD = 4000;       // сколько держится готовое сердце, мс
+
+const PHRASES = ["Я тебя люблю", "I love you", "Te amo", "Ti amo", "Je t'aime", "Ich liebe dich",
+  "사랑해", "我爱你", "愛してる", "Σ' αγαπώ", "Anh yêu em", "Seni seviyorum", "Eu te amo",
+  "Jag älskar dig", "ฉันรักเธอ", "Kocham cię", "Ik hou van jou", "Aku cinta kamu",
+  "Я тебе кохаю", "मैं तुमसे प्यार करता हूँ"];
+
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+const FONT = s => `bold ${s}px -apple-system, "Segoe UI", Roboto, sans-serif`;
+let words = [], W, H, start;
+
+// контур сердца: t = 0 — верхняя ямка, t = π — нижний кончик
+const curve = t => [16 * Math.sin(t) ** 3,
+  -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t))];
+const outline = Array.from({length: 200}, (_, i) => curve(i / 200 * 2 * Math.PI));
+
+// где горизонтальная строка на высоте y пересекает сердце (отрезки [слева, справа])
+function segments(y) {
+  const xs = [];
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const [ax, ay] = outline[i], [bx, by] = outline[j];
+    if ((ay > y) !== (by > y)) xs.push(ax + (bx - ax) * (y - ay) / (by - ay));
+  }
+  xs.sort((p, q) => p - q);
+  const out = [];
+  for (let i = 0; i + 1 < xs.length; i += 2) out.push([xs[i], xs[i + 1]]);
+  return out;
+}
+
+const width = (text, size) => { ctx.font = FONT(size); return ctx.measureText(text).width; };
+
+function build() {
+  const ratio = window.devicePixelRatio || 1;
+  W = innerWidth; H = innerHeight;
+  canvas.width = W * ratio; canvas.height = H * ratio;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+
+  const k = Math.min(W / 34, H / 34);   // пикселей на единицу сердца
+  const cx = W / 2, cy = H / 2 - 2.5 * k;
+  const top = Math.min(...outline.map(p => p[1])), bottom = Math.max(...outline.map(p => p[1]));
+  const base = k * 0.75, gap = base * 0.4;
+  const rows = Math.floor((bottom - top) * k / (base * 1.3));
+  const rowH = (bottom - top) * k / rows;
+  words = [];
+  let n = 0;
+
+  // каждая строка растягивается ровно от края до края — поэтому контур ровный
+  for (let r = 0; r < rows; r++) {
+    const yu = top + (r + 0.5) * rowH / k;
+    for (const [from, to] of segments(yu)) {
+      const left = cx + from * k, len = (to - from) * k;
+      const line = [];
+      let used = 0;
+      for (let miss = 0; miss < PHRASES.length; ) {
+        const text = PHRASES[n++ % PHRASES.length];
+        const size = base * (0.85 + Math.random() * 0.3);
+        const w = width(text, size), need = w + (line.length ? gap : 0);
+        if (used + need > len) { miss++; continue; }
+        line.push({text, size, w});
+        used += need;
+        miss = 0;
+      }
+      if (!line.length) {   // узкое место: одно слово поменьше
+        const text = "我爱你";
+        const size = Math.min(base, base * len / width(text, base));
+        if (size < 4) continue;
+        line.push({text, size, w: width(text, size)});
+      }
+      const gaps = gap * (line.length - 1);
+      const total = line.reduce((sum, o) => sum + o.w, 0);
+      const scale = Math.min(1.2, (len - gaps) / total);
+      line.forEach(o => { o.size *= scale; o.w *= scale; });
+      const space = line.length > 1 ? (len - total * scale) / (line.length - 1) : 0;
+      let x = line.length > 1 ? left : left + (len - line[0].w) / 2;
+      line.forEach((o, i) => {
+        o.x = x + o.w / 2;
+        o.y = cy + yu * k;
+        x += o.w + space;
+        // край: первое и последнее слово в строке, верхушки и нижний кончик
+        const above = segments(yu - 1.2 * rowH / k);
+        o.edge = i === 0 || i === line.length - 1 || r === rows - 1 ||
+          !above.some(([p, q]) => (o.x - cx) / k >= p && (o.x - cx) / k <= q);
+        words.push(o);
+      });
+    }
+  }
+
+  // сначала контур по кругу (по часовой от верхней ямки), потом середина
+  const angle = o => (Math.atan2(o.x - cx, -(o.y - cy - k)) + 2 * Math.PI) % (2 * Math.PI);
+  const depth = o => Math.hypot(o.x - cx, o.y - cy - k);
+  const edge = words.filter(o => o.edge).sort((p, q) => angle(p) - angle(q));
+  const middle = words.filter(o => !o.edge).sort((p, q) => depth(q) - depth(p));
+  words = edge.concat(middle);
+  start = performance.now();
+}
+
+function draw(now) {
+  const t = now - start;
+  const built = words.length * STEP + 600;
+  const fade = Math.min(1, Math.max(0, (built + HOLD + 1200 - t) / 1200));
+  ctx.clearRect(0, 0, W, H);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  words.forEach((o, i) => {
+    const age = t - i * STEP;
+    if (age < 0) return;
+    const red = Math.min(1, Math.max(0, (age - 250) / 350));  // белый → красный
+    const [r, g, b] = COLOR.map(c => Math.round(255 + (c - 255) * red));
+    ctx.fillStyle = `rgba(${r},${g},${b},${Math.min(1, age / 250) * fade})`;
+    ctx.font = FONT(o.size);
+    ctx.fillText(o.text, o.x, o.y);
+  });
+
+  if (CAPTION && t > built) {
+    ctx.fillStyle = `rgba(255,255,255,${Math.min(1, (t - built) / 800) * fade})`;
+    ctx.font = FONT(Math.min(24, W / 16));
+    ctx.fillText(CAPTION, W / 2, H * 0.88);
+  }
+
+  if (t > built + HOLD + 1600) start = now;   // по кругу
+  requestAnimationFrame(draw);
+}
+
+addEventListener("resize", build);
+build();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
